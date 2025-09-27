@@ -1,0 +1,326 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Caça-Palavras Kids</title>
+<link rel="manifest" href="manifest.json">
+<meta name="theme-color" content="#ff6f61" />
+<style>
+  :root{--accent:#ff6f61;--bg1:#ff9a9e;--bg2:#a1c4fd}
+  body{font-family:'Comic Sans MS',cursive,Arial, Helvetica, sans-serif;margin:0;background:linear-gradient(135deg,var(--bg1),#fad0c4,var(--bg2));background-size:400% 400%;animation:gradientBG 12s ease infinite;color:#111}
+  @keyframes gradientBG{0%{background-position:0% 50%}50%{background-position:100% 50%}100%{background-position:0% 50%}}
+  .app{max-width:1100px;margin:0 auto;padding:18px}
+  .hub,.game{display:none;text-align:center}
+  h1{color:#fff;text-shadow:2px 2px rgba(0,0,0,0.2);margin:12px 0;font-size:36px}
+  .controls{display:flex;gap:12px;justify-content:center;flex-wrap:wrap;margin-bottom:12px}
+  button{border:0;padding:12px 20px;border-radius:18px;font-size:18px;cursor:pointer;box-shadow:0 6px 18px rgba(0,0,0,0.12)}
+  .btn-play{background:linear-gradient(90deg,#ff6f61,#ff9a76);color:#fff}
+  .btn-clear{background:#fff3a7;color:#222}
+  .btn-sound{background:#86efac;color:#064e3b}
+  .btn-exit{background:#93c5fd;color:#022c6f}
+  .gridWrap{display:flex;gap:18px;align-items:flex-start;justify-content:center;flex-wrap:wrap}
+  .gridCard{background:#fff;padding:12px;border-radius:12px;box-shadow:0 10px 30px rgba(4,4,12,0.08)}
+  table{border-collapse:collapse;touch-action:none}
+  td{width:36px;height:36px;text-align:center;vertical-align:middle;font-weight:700;border:1px solid #eee;border-radius:6px;user-select:none}
+  td.marked{background:linear-gradient(90deg,#fde68a,#fff9c4)}
+  td.found{background:#bbf7d0;color:#065f46}
+  .words{min-width:200px;text-align:left}
+  .word{padding:6px 8px;border-radius:8px;margin-bottom:6px;background:#fff}
+  .word.found{background:#e6ffef;text-decoration:line-through;color:#065f46}
+  .meta{display:flex;gap:16px;justify-content:center;flex-wrap:wrap;color:#fff;margin-bottom:8px}
+  .small{font-size:14px;color:#fff}
+  @media(max-width:900px){td{width:30px;height:30px}h1{font-size:28px}button{font-size:16px}}
+</style>
+</head>
+<body>
+<div class="app">
+  <div class="hub" id="hub">
+    <h1>🎉 Caça-Palavras Kids 🎉</h1>
+    <div class="controls">
+      <button class="btn-play" onclick="startGame()">▶️ Jogar</button>
+      <button class="btn-clear" onclick="clearProgress()">🗑️ Apagar Progresso</button>
+      <button class="btn-sound" id="btnSound" onclick="toggleSound()">🔊 Som Ligado</button>
+      <button class="btn-exit" onclick="alert('Feche o app para sair!')">🚪 Sair</button>
+    </div>
+    <div class="small">Toque em Jogar para começar. O progresso e as configurações de som são salvos automaticamente.</div>
+  </div>
+
+  <div class="game" id="game">
+    <div class="meta"><div>📘 Nível <strong id="levelLabel">1</strong> / 100</div><div>⏱️ <span id="timer">00:00</span></div><div>🔤 Restam: <span id="remaining">0</span></div></div>
+    <div class="gridWrap">
+      <div class="gridCard" id="gridWrapCard">
+        <div id="gridWrap"></div>
+      </div>
+      <div class="gridCard words" id="wordsList"></div>
+    </div>
+    <div style="margin-top:12px">
+      <button onclick="prevLevel()">◀️ Anterior</button>
+      <button onclick="restartLevel()">🔄 Reiniciar</button>
+      <button onclick="nextLevel()">▶️ Próximo</button>
+      <button onclick="backToHub()">🏠 Hub</button>
+    </div>
+  </div>
+</div>
+
+<!-- efeitos sonoros e música -->
+<audio id="sndClick" src="https://actions.google.com/sounds/v1/cartoon/wood_plank_flicks.ogg" preload="auto"></audio>
+<audio id="sndSuccess" src="https://actions.google.com/sounds/v1/cartoon/clang_and_wobble.ogg" preload="auto"></audio>
+<audio id="sndWin" src="https://actions.google.com/sounds/v1/cartoon/slide_whistle_to_drum_hit.ogg" preload="auto"></audio>
+<audio id="bgMusic" src="https://cdn.pixabay.com/audio/2023/03/28/audio_44d2c78f1c.mp3" preload="auto" loop></audio>
+
+<script>
+/* Versão final: usa Pointer Events (leve e funciona em toque e mouse), salva progresso, usa speechSynthesis em pt-BR */
+const MAX_LEVEL = 100;
+let level = 1;
+let grid = [], placedWords = [], foundWords = new Set();
+let selecting = false, startCell = null;
+let timerInterval = null, seconds = 0;
+let soundEnabled = true;
+let pointerActive = false;
+
+// Banco de palavras (adicione mais conforme quiser)
+const WORD_BANK = ["CASA","CARRO","AMIGO","ESCOLA","GATO","CACHORRO","FLORESTA","LUA","SOL","ESTRELA","MAGIA","TESOURO","ILHA","BOLA","BONECA","LIVRO","HEROI","ROBO","PORTAL","FAMILIA","PAZ","AMOR","FESTA","CIDADE","PRAIA","AVENTURA","DINHEIRO","SENHA","NAVIO","DRAGAO","CIRCO","CANDY","SORVETE","PIPOCA","BRINCAR","CRIAR","JOGAR","CORRER","SONHO"];
+
+// Configuração por nível
+function settingsForLevel(l){
+  const size = 8 + Math.min(12, Math.floor((l-1)/8)); // até 20
+  const words = 4 + Math.min(21, Math.floor((l-1)/4)); // até 25
+  const diagonalProb = Math.min(0.8, 0.2 + (l/120));
+  const reverseProb = Math.min(0.9, 0.3 + (l/100));
+  return {size, words, diagonalProb, reverseProb};
+}
+
+// Áudio
+function playSound(id){ if(!soundEnabled) return; const s = document.getElementById(id); if(s){ s.currentTime = 0; s.play().catch(()=>{}); } }
+function playMusic(){ const bg = document.getElementById("bgMusic"); if(soundEnabled){ bg.volume = 0.35; bg.play().catch(()=>{}); } else bg.pause(); }
+function toggleSound(){ soundEnabled = !soundEnabled; localStorage.setItem("cacaPalavrasSound", soundEnabled ? "on":"off"); document.getElementById("btnSound").innerText = soundEnabled ? "🔊 Som Ligado":"🔇 Som Desligado"; playMusic(); saveProgress(); }
+
+// Início / hub
+function startGame(){ document.getElementById("hub").style.display = "none"; document.getElementById("game").style.display = "block"; loadProgress(); playMusic(); startLevel(level); }
+function backToHub(){ clearInterval(timerInterval); saveProgress(); document.getElementById("game").style.display = "none"; document.getElementById("hub").style.display = "block"; playMusic(); }
+
+function formatTime(s){ const m = Math.floor(s/60); const ss = s%60; return String(m).padStart(2,'0') + ':' + String(ss).padStart(2,'0'); }
+
+function startLevel(l){
+  level = Math.max(1, Math.min(MAX_LEVEL, l));
+  document.getElementById("levelLabel").innerText = level;
+  foundWords = new Set(); placedWords = []; seconds = 0;
+  clearInterval(timerInterval);
+  timerInterval = setInterval(()=>{ seconds++; document.getElementById("timer").innerText = formatTime(seconds); saveProgress(); }, 1000);
+  generateGrid();
+}
+
+function generateGrid(){
+  const cfg = settingsForLevel(level);
+  const size = cfg.size;
+  grid = Array.from({length:size}, ()=>Array(size).fill(null));
+  let candidates = WORD_BANK.filter(w=>w.length<=size).sort(()=>Math.random()-0.5);
+  const wordsToPlace = candidates.slice(0, cfg.words);
+  placedWords = [];
+  for(const w of wordsToPlace){ const p = tryPlaceWord(w, size, cfg); if(p) placedWords.push(p); }
+  const letters = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+  for(let r=0;r<size;r++) for(let c=0;c<size;c++) if(!grid[r][c]) grid[r][c] = letters[Math.floor(Math.random()*letters.length)];
+  renderGrid(); renderWordList();
+}
+
+function tryPlaceWord(word, size, cfg){
+  const directions = [[0,1],[1,0],[0,-1],[-1,0]];
+  if(Math.random() < cfg.diagonalProb) directions.push([1,1],[1,-1],[-1,1],[-1,-1]);
+  for(let attempt=0; attempt<300; attempt++){
+    const dir = directions[Math.floor(Math.random()*directions.length)];
+    const reverse = Math.random() < cfg.reverseProb;
+    const w = reverse ? [...word].reverse().join('') : word;
+    const r = Math.floor(Math.random()*size), c = Math.floor(Math.random()*size);
+    let rr=r, cc=c, ok=true;
+    for(let i=0;i<w.length;i++){
+      if(rr<0||rr>=size||cc<0||cc>=size){ ok=false; break; }
+      const cell = grid[rr][cc];
+      if(cell && cell !== w[i]) { ok=false; break; }
+      rr += dir[0]; cc += dir[1];
+    }
+    if(!ok) continue;
+    rr = r; cc = c;
+    for(let i=0;i<w.length;i++){ grid[rr][cc] = w[i]; rr += dir[0]; cc += dir[1]; }
+    return { word: w, original: word };
+  }
+  return null;
+}
+
+function renderGrid(){
+  const wrap = document.getElementById('gridWrap');
+  wrap.innerHTML = '';
+  const table = document.createElement('table');
+  for(let r=0;r<grid.length;r++){
+    const tr = document.createElement('tr');
+    for(let c=0;c<grid.length;c++){
+      const td = document.createElement('td');
+      td.innerText = grid[r][c];
+      td.dataset.r = r; td.dataset.c = c;
+      // Pointer events
+      td.addEventListener('pointerdown', onPointerDown);
+      td.addEventListener('pointerenter', onPointerEnter);
+      td.addEventListener('pointerup', onPointerUp);
+      tr.appendChild(td);
+    }
+    table.appendChild(tr);
+  }
+  wrap.appendChild(table);
+}
+
+function renderWordList(){
+  const wl = document.getElementById('wordsList'); wl.innerHTML = '';
+  for(const p of placedWords){ const d = document.createElement('div'); d.className='word'; d.id = 'word-'+p.word; d.innerText = p.original; wl.appendChild(d); }
+  document.getElementById('remaining').innerText = placedWords.length - foundWords.size;
+}
+
+// Pointer handling (works for touch and mouse but is efficient)
+let activePointerId = null;
+function onPointerDown(e){
+  e.preventDefault();
+  // capture pointer to receive move/up events reliably
+  try { e.target.setPointerCapture(e.pointerId); } catch(e){}
+  activePointerId = e.pointerId;
+  startCell = e.target.tagName === 'TD' ? e.target : document.elementFromPoint(e.clientX, e.clientY);
+  selecting = true;
+  clearMarked();
+  if(startCell && startCell.tagName==='TD'){ markCell(startCell); playSound('sndClick'); }
+}
+
+function onPointerEnter(e){
+  if(!selecting) return;
+  // when pointer enters a cell, mark path from startCell to this cell
+  const target = e.target.tagName==='TD' ? e.target : null;
+  if(target) { clearMarked(); markPathFromTo(startCell, target); }
+}
+
+function onPointerUp(e){
+  e.preventDefault();
+  try { e.target.releasePointerCapture && e.target.releasePointerCapture(e.pointerId); } catch(err) {}
+  const endCell = e.target.tagName === 'TD' ? e.target : document.elementFromPoint(e.clientX, e.clientY);
+  if(selecting && startCell && endCell) { checkSelection(startCell, endCell); }
+  selecting = false; startCell = null; activePointerId = null;
+}
+
+function cellPos(cell){ return [parseInt(cell.dataset.r), parseInt(cell.dataset.c)]; }
+function clearMarked(){ document.querySelectorAll('td.marked').forEach(x=>x.classList.remove('marked')); }
+function markCell(cell){ if(cell) cell.classList.add('marked'); }
+
+function markPathFromTo(a,b){
+  if(!a || !b) return;
+  const [r1,c1] = cellPos(a); const [r2,c2] = cellPos(b);
+  const dr = Math.sign(r2-r1); const dc = Math.sign(c2-c1);
+  // validate direction: must be straight or diagonal with slope 1
+  if(dr!==0 && dc!==0 && Math.abs(r2-r1) !== Math.abs(c2-c1)) return;
+  let rr = r1, cc = c1;
+  while(true){
+    const td = document.querySelector(`td[data-r='${rr}'][data-c='${cc}']`);
+    if(td) td.classList.add('marked');
+    if(rr===r2 && cc===c2) break;
+    rr += dr; cc += dc;
+  }
+}
+
+function getStringFromCells(a,b){
+  if(!a||!b) return '';
+  const [r1,c1] = cellPos(a); const [r2,c2] = cellPos(b);
+  const dr = Math.sign(r2-r1); const dc = Math.sign(c2-c1);
+  if(dr===0 && dc===0) return a.innerText;
+  // validate as above
+  if(dr!==0 && dc!==0 && Math.abs(r2-r1)!==Math.abs(c2-c1)) return '';
+  let rr=r1, cc=c1, s='';
+  while(true){
+    const td = document.querySelector(`td[data-r='${rr}'][data-c='${cc}']`);
+    s += td?td.innerText:'';
+    if(rr===r2 && cc===c2) break;
+    rr += dr; cc += dc;
+  }
+  return s;
+}
+
+function checkSelection(a,b){
+  const s = getStringFromCells(a,b);
+  if(!s) { clearMarked(); return; }
+  const sRev = [...s].reverse().join('');
+  for(const p of placedWords){
+    if((p.word === s || p.word === sRev) && !foundWords.has(p.word)){
+      // mark found
+      markFoundCells(a,b);
+      foundWords.add(p.word);
+      const dom = document.getElementById('word-'+p.word); if(dom) dom.classList.add('found');
+      document.getElementById('remaining').innerText = placedWords.length - foundWords.size;
+      playSound('sndSuccess');
+      saveProgress();
+      if(foundWords.size >= placedWords.length) levelComplete();
+      return;
+    }
+  }
+  clearMarked();
+}
+
+function markFoundCells(a,b){
+  const [r1,c1] = cellPos(a); const [r2,c2] = cellPos(b);
+  const dr = Math.sign(r2-r1); const dc = Math.sign(c2-c1);
+  let rr = r1, cc = c1;
+  while(true){
+    const td = document.querySelector(`td[data-r='${rr}'][data-c='${cc}']`);
+    if(td){ td.classList.remove('marked'); td.classList.add('found'); }
+    if(rr===r2 && cc===c2) break;
+    rr += dr; cc += dc;
+  }
+}
+
+// level complete: play sound and speak
+function speakCongrats(l){
+  if(!('speechSynthesis' in window)) return;
+  const msg = new SpeechSynthesisUtterance(`Parabéns! Você completou o nível ${l}!`);
+  msg.lang = 'pt-BR';
+  msg.rate = 1;
+  msg.pitch = 1;
+  window.speechSynthesis.cancel(); // cancel any queued
+  window.speechSynthesis.speak(msg);
+}
+
+function levelComplete(){
+  clearInterval(timerInterval);
+  playSound('sndWin');
+  setTimeout(()=>{
+    speakCongrats(level);
+    setTimeout(()=>{ alert('Parabéns! Nível '+level+' completo!'); if(level<MAX_LEVEL){ level++; startLevel(level); } else { alert('Fim do jogo!'); } }, 400);
+  }, 200);
+}
+
+// controls
+function prevLevel(){ if(level>1) startLevel(level-1); }
+function nextLevel(){ if(level<MAX_LEVEL) startLevel(level+1); }
+function restartLevel(){ startLevel(level); }
+
+// persistência local
+function saveProgress(){
+  try{
+    const data = { level, found: Array.from(foundWords), seconds, sound: soundEnabled ? 'on':'off' };
+    localStorage.setItem('cacaPalavrasSave', JSON.stringify(data));
+  }catch(e){ console.warn('Save falhou', e); }
+}
+function loadProgress(){
+  try{
+    const raw = localStorage.getItem('cacaPalavrasSave'); if(!raw) return;
+    const data = JSON.parse(raw);
+    if(data.level) level = data.level;
+    if(data.sound) soundEnabled = data.sound === 'on';
+    document.getElementById('btnSound').innerText = soundEnabled ? '🔊 Som Ligado':'🔇 Som Desligado';
+  }catch(e){ console.warn('Load falhou', e); }
+}
+function clearProgress(){ localStorage.removeItem('cacaPalavrasSave'); alert('Progresso apagado!'); }
+
+// generate & init
+document.addEventListener('visibilitychange', ()=>{ if(document.hidden) saveProgress(); });
+if('serviceWorker' in navigator){ navigator.serviceWorker.register('sw.js').catch(()=>{}); }
+
+// start UI
+document.getElementById('hub').style.display = 'block';
+loadProgress();
+playMusic();
+</script>
+</body>
+</html>
